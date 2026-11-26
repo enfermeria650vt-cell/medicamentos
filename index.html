@@ -1232,7 +1232,7 @@ const DATOS_INICIALES = [{"nombre": "Fernanda Arenas", "meds": [{"id": "Fernanda
 // ============ STORAGE ============
 const STORAGE_KEY = 'med_geri_v1';
 const RECETAS_KEY = 'med_geri_recetas_v1';
-const APP_VERSION = 'v2026-11-19-1';
+const APP_VERSION = 'v2026-11-26-1';
 const SEM_KEY = 'med_geri_sem_v1';
 const HIST_KEY = 'med_geri_hist_v1';
 const CS_KEY = 'med_geri_cs_v1';
@@ -11742,7 +11742,7 @@ function pmImprimirAvisos(todos, nombre) {
       : '<p class="txt">✓ La medicación del mes está completa. ¡Gracias!</p>'}
       <table><thead><tr><th class="med">Medicamento</th><th>Stock al 01/${String(p[1]).padStart(2, '0')}</th><th>Fecha agot.</th><th>Estado</th><th>FALTA</th></tr></thead>
       <tbody>${filas.map(f => `<tr class="e-${f.tipo}"><td class="med"><b>${escapeHtml(f.m.med)}</b></td><td><b>${f.stockMes}</b></td><td>${f.agot}</td><td>${PM_ESTADOS[f.tipo].label.replace(/^\S+ /, '')}</td><td><b>${f.falta > 0 ? f.falta : '—'}</b></td></tr>`).join('')}</tbody></table>
-      <div class="ley"><span class="e-sinstock">SIN STOCK</span> <span class="e-critico">CRÍTICO (≤7 días)</span> <span class="e-atencion">ATENCIÓN (≤14 días)</span> <span class="e-ok">OK</span></div>
+      <div class="ley"><span class="e-sinstock">SIN STOCK</span> <span class="e-critico">CRÍTICO (≤7 días)</span> <span class="e-atencion">ATENCIÓN (se termina en el mes)</span> <span class="e-ok">TIENE STOCK (alcanza todo el mes)</span></div>
       <div class="pie">Residencia Villa Teresa · ${escapeHtml(new Date().toLocaleDateString('es-AR'))}</div>
     </div>`);
   });
@@ -11792,10 +11792,10 @@ function pmToggleMes() {
   </span>`;
 }
 // Estado de cada medicamento para el mes que viene, contando desde el día 1 (mismos cortes que Stock y consumo:
-// SIN STOCK = 0 días · CRÍTICO ≤ 7 · ATENCIÓN ≤ 14 · OK). Orden: sin stock → crítico → atención → OK → S.O.S., y por fecha.
+// SIN STOCK = 0 días · CRÍTICO ≤ 7 · ATENCIÓN = se termina dentro del mes · TIENE STOCK = alcanza hasta el mes siguiente). Orden: sin stock → crítico → atención → OK → S.O.S., y por fecha.
 const PM_ESTADOS = {
   sinstock: { r: 0, label: '🔴 SIN STOCK' }, critico: { r: 1, label: '🟡 CRÍTICO' },
-  atencion: { r: 2, label: '🟡 ATENCIÓN' }, ok: { r: 3, label: '🟢 OK' }, sos: { r: 4, label: 'S.O.S.' }
+  atencion: { r: 2, label: '🟡 ATENCIÓN' }, ok: { r: 3, label: '🟢 TIENE STOCK' }, sos: { r: 4, label: 'S.O.S.' }
 };
 function pmFilasMes(r, ym) {
   const fecha1 = ym + '-01';
@@ -11806,7 +11806,8 @@ function pmFilasMes(r, ym) {
     const dias = diasDeStock(pseudo), agot = fechaAgotamientoDate(pseudo);
     f.stockMes = stockMes; f.dias = dias; f.agotT = agot ? agot.getTime() : Infinity;
     f.agot = agot ? String(agot.getDate()).padStart(2, '0') + '/' + String(agot.getMonth() + 1).padStart(2, '0') + '/' + agot.getFullYear() : '—';
-    f.tipo = f.nec === null ? 'sos' : (!dias || dias <= 0) ? 'sinstock' : dias <= 7 ? 'critico' : dias <= 14 ? 'atencion' : 'ok';
+    // 26-nov-2026 (pedido Maxi): si no alcanza para TODO el mes (se termina dentro del mes, aunque sea a mitad) → ATENCIÓN; si alcanza hasta el mes siguiente → TIENE STOCK.
+    f.tipo = f.nec === null ? 'sos' : (!dias || dias <= 0) ? 'sinstock' : dias <= 7 ? 'critico' : (f.falta > 0 || f.agotT < new Date(+ym.slice(0, 4), +ym.slice(5, 7), 1).getTime()) ? 'atencion' : 'ok';
     f.rank = f.nec === null ? 2 : (f.falta > 0 ? 0 : 1);
     return f;
   }).sort((a, b) => (PM_ESTADOS[a.tipo].r - PM_ESTADOS[b.tipo].r) || (a.agotT - b.agotT) || String(a.m.med).localeCompare(String(b.m.med), 'es'));
