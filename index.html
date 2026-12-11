@@ -1232,7 +1232,7 @@ const DATOS_INICIALES = [{"nombre": "Fernanda Arenas", "meds": [{"id": "Fernanda
 // ============ STORAGE ============
 const STORAGE_KEY = 'med_geri_v1';
 const RECETAS_KEY = 'med_geri_recetas_v1';
-const APP_VERSION = 'v2026-11-26-1';
+const APP_VERSION = 'v2026-12-11-1';
 const SEM_KEY = 'med_geri_sem_v1';
 const HIST_KEY = 'med_geri_hist_v1';
 const CS_KEY = 'med_geri_cs_v1';
@@ -4241,6 +4241,10 @@ function viewHistoriasCli() {
       <h2>🏥 ${escapeHtml(nomRes(sel))}</h2>
     </div>
     <div class="hc-form">
+      <label>📅 Fecha de ingreso a la residencia</label>
+      <input type="date" id="hc-fechaIngreso" value="${escapeHtml(hc.fechaIngreso||'')}" style="padding:8px 10px;border:1px solid #ccc;border-radius:6px;font-size:13px;font-family:inherit">
+      ${hc.fechaIngreso ? `<span style="margin-left:10px;font-size:13px;color:#1F4E78">Con nosotros: <b>${escapeHtml(antiguedadTexto(hc.fechaIngreso))}</b></span>` : ''}
+
       <label>🩺 Diagnóstico principal</label>
       <textarea id="hc-diagnostico" rows="3" placeholder="Ej: Hipertensión arterial, Alzheimer moderado...">${escapeHtml(hc.diagnostico||'')}</textarea>
 
@@ -4370,6 +4374,7 @@ function attachHistoriasCli() {
       obraSocial: document.getElementById('hc-obraSocial').value.trim(),
       alergias: document.getElementById('hc-alergias').value.trim(),
       notas: document.getElementById('hc-notas').value.trim(),
+      fechaIngreso: (document.getElementById('hc-fechaIngreso') || {}).value || ((state.historiasCli[sel] || {}).fechaIngreso || ''),
     };
     // Conservar TODAS las versiones: anexamos esta a las anteriores
     const prev = state.historiasCli[sel] || {};
@@ -5956,6 +5961,80 @@ async function abrirIndicacion(id) {
   }
 }
 
+// ===== Fecha de ingreso / tiempo con nosotros / edad al día (11-dic-2026) =====
+// La fecha de ingreso vive en la Historia clínica (state.historiasCli[nombre].fechaIngreso, AAAA-MM-DD).
+// Todo se calcula al abrir, así que se actualiza solo cada mes (y cada cumpleaños).
+function antiguedadTexto(iso) {
+  const m = String(iso || '').match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (!m) return '';
+  const y = +m[1], mo = +m[2] - 1, d = +m[3];
+  const hoy = new Date();
+  let meses = (hoy.getFullYear() - y) * 12 + (hoy.getMonth() - mo);
+  if (hoy.getDate() < d) meses--;
+  if (meses < 0) return '';
+  const a = Math.floor(meses / 12), r = meses % 12;
+  if (meses === 0) {
+    const dias = Math.max(0, Math.round((new Date(hoy.getFullYear(), hoy.getMonth(), hoy.getDate()) - new Date(y, mo, d)) / 86400000));
+    return dias === 1 ? '1 día' : dias + ' días';
+  }
+  const tA = a ? (a === 1 ? '1 año' : a + ' años') : '';
+  const tM = r ? (r === 1 ? '1 mes' : r + ' meses') : '';
+  return tA && tM ? tA + ' y ' + tM : (tA || tM);
+}
+function fechaIsoADMY(iso) {
+  const m = String(iso || '').match(/^(\d{4})-(\d{2})-(\d{2})/);
+  return m ? m[3] + '/' + m[2] + '/' + m[1] : '';
+}
+function fechaIngresoDeResidente(nombre) {
+  const hc = state.historiasCli || {};
+  if (hc[nombre] && hc[nombre].fechaIngreso) return hc[nombre].fechaIngreso;
+  const pn = nomRes(nombre);
+  for (const k in hc) if (hc[k] && hc[k].fechaIngreso && nomRes(k) === pn) return hc[k].fechaIngreso;
+  const i = posResidente(nombre), lista = state.residentes || [];
+  if (i < lista.length && lista[i] && hc[lista[i].nombre]) return hc[lista[i].nombre].fechaIngreso || '';
+  return '';
+}
+// Si el Word no trae la fecha de nacimiento, se usa la de sus recetas.
+function fnacDeRecetas(nombre) {
+  const rec = state.recetas || {}, pn = nomRes(nombre);
+  for (const k in rec) {
+    if (nomRes(k) !== pn || !Array.isArray(rec[k])) continue;
+    const r = rec[k].find(x => x && /^\d{1,2}\/\d{1,2}\/\d{4}$/.test(String(x.fechaNacimiento || '').trim()));
+    if (r) return String(r.fechaNacimiento).trim();
+  }
+  return '';
+}
+function ajustarDocIndicacion(cont, residente) {
+  if (!cont || cont.querySelector('.indic-ingreso')) return;
+  const ps = Array.from(cont.querySelectorAll('p'));
+  // Edad: se recalcula con la fecha de nacimiento (FN / F/N) que trae el mismo Word
+  const todo = cont.textContent || '';
+  const fn = todo.match(/\bF\s*\/?\s*\.?\s*N\s*\.?\s*:?\s*(\d{1,2})\s*\/\s*(\d{1,2})\s*\/\s*(\d{4})/i);
+  const MESES = { enero:1, febrero:2, marzo:3, abril:4, mayo:5, junio:6, julio:7, agosto:8, septiembre:9, setiembre:9, octubre:10, noviembre:11, diciembre:12 };
+  const fn2 = fn ? null : todo.match(/nacimiento\s*:?\s*(\d{1,2})\s*\/\s*(\d{1,2})\s*\/\s*(\d{4})/i);
+  const fn3 = (fn || fn2) ? null : todo.match(/nacimiento\s*:?\s*(\d{1,2})\s*(?:de\s+)?([a-záéíóú]+)\s*(?:de\s+)?(\d{4})/i);
+  const fnac = fn ? (fn[1] + '/' + fn[2] + '/' + fn[3])
+    : fn2 ? (fn2[1] + '/' + fn2[2] + '/' + fn2[3])
+    : (fn3 && MESES[fn3[2].toLowerCase()]) ? (fn3[1] + '/' + MESES[fn3[2].toLowerCase()] + '/' + fn3[3])
+    : fnacDeRecetas(residente);
+  if (fnac) {
+    const edad = calcEdadDesde(fnac);
+    const pe = ps.find(p => /Edad\s*:\s*\d{1,3}/i.test(p.textContent));
+    if (edad && pe) pe.innerHTML = pe.innerHTML.replace(/(Edad\s*:\s*)\d{1,3}/i, '$1' + edad);
+  }
+  // Fecha de ingreso + tiempo con nosotros, debajo de FECHA
+  const fi = fechaIngresoDeResidente(residente);
+  const linea = document.createElement('p');
+  linea.className = 'indic-ingreso';
+  linea.style.cssText = 'font-weight:bold;color:#1F4E78';
+  linea.textContent = fi
+    ? 'FECHA DE INGRESO: ' + fechaIsoADMY(fi) + '  ·  Con nosotros: ' + antiguedadTexto(fi)
+    : 'FECHA DE INGRESO: sin cargar (se carga en Historia clínica)';
+  const pf = ps.find(p => /^\s*FECHA\s*:?\s*\d/i.test(p.textContent));
+  if (pf) pf.insertAdjacentElement('afterend', linea);
+  else cont.insertBefore(linea, cont.firstChild);
+}
+
 function pintarIndicacion(d) {
   const panel = document.getElementById('indic-panel');
   if (!panel) return;
@@ -6001,6 +6080,8 @@ function pintarIndicacion(d) {
     if (colAnt && colAct) resaltarCambiosDiff(colAnt, colAct);
   }
   panel.querySelectorAll('.indic-doc').forEach(function(c){ combinarCeldasMedicamentoInd(c); });
+  // 11-dic-2026: fecha de ingreso + tiempo con nosotros debajo de FECHA, y edad recalculada (solo la indicación actual)
+  panel.querySelectorAll('.indic-doc').forEach(function(c){ if (!c.closest('.indic-diff-col.anterior')) ajustarDocIndicacion(c, d.residente); });
 
   // Botón + contenedor para ver TODAS las versiones anteriores archivadas
   const histBtn = document.createElement('button');
