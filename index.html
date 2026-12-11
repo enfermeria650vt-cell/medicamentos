@@ -1232,7 +1232,7 @@ const DATOS_INICIALES = [{"nombre": "Fernanda Arenas", "meds": [{"id": "Fernanda
 // ============ STORAGE ============
 const STORAGE_KEY = 'med_geri_v1';
 const RECETAS_KEY = 'med_geri_recetas_v1';
-const APP_VERSION = 'v2026-12-11-1';
+const APP_VERSION = 'v2026-12-11-2';
 const SEM_KEY = 'med_geri_sem_v1';
 const HIST_KEY = 'med_geri_hist_v1';
 const CS_KEY = 'med_geri_cs_v1';
@@ -6005,7 +6005,8 @@ function fnacDeRecetas(nombre) {
   return '';
 }
 function ajustarDocIndicacion(cont, residente) {
-  if (!cont || cont.querySelector('.indic-ingreso')) return;
+  if (!cont || cont.querySelector('.indic-ingreso') || cont.dataset.ajustado) return;
+  cont.dataset.ajustado = '1';
   const ps = Array.from(cont.querySelectorAll('p'));
   // Edad: se recalcula con la fecha de nacimiento (FN / F/N) que trae el mismo Word
   const todo = cont.textContent || '';
@@ -6022,7 +6023,9 @@ function ajustarDocIndicacion(cont, residente) {
     const pe = ps.find(p => /Edad\s*:\s*\d{1,3}/i.test(p.textContent));
     if (edad && pe) pe.innerHTML = pe.innerHTML.replace(/(Edad\s*:\s*)\d{1,3}/i, '$1' + edad);
   }
-  // Fecha de ingreso + tiempo con nosotros, debajo de FECHA
+  // Fecha de ingreso + tiempo con nosotros, debajo de FECHA.
+  // Si el Word ya trae su renglón "FECHA DE INGRESO" (lo escribe el Apps Script), no se repite.
+  if (ps.some(p => /^\s*FECHA DE INGRESO\s*:/i.test(p.textContent))) return;
   const fi = fechaIngresoDeResidente(residente);
   const linea = document.createElement('p');
   linea.className = 'indic-ingreso';
