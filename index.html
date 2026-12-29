@@ -1235,7 +1235,7 @@ const DATOS_INICIALES = [];
 // ============ STORAGE ============
 const STORAGE_KEY = 'med_geri_v1';
 const RECETAS_KEY = 'med_geri_recetas_v1';
-const APP_VERSION = 'v2026-12-29-3';
+const APP_VERSION = 'v2026-12-29-4';
 const SEM_KEY = 'med_geri_sem_v1';
 const HIST_KEY = 'med_geri_hist_v1';
 const CS_KEY = 'med_geri_cs_v1';
@@ -4883,17 +4883,20 @@ function viewHistorialCambios() {
   `;
 }
 
-// El backend de Indicaciones devuelve la fecha del Historial formateada en UTC+1 (la hora sale
-// +4h respecto a Argentina). Verificado contra el ISO real de las entradas del monitor: el
-// desfasaje es siempre exactamente +1h sobre UTC = +4h sobre Argentina, sin excepción y sin
-// horario de verano. Acá la corregimos al MOSTRAR: interpretamos la hora como UTC+1 y la pasamos
-// a hora de Argentina (resta fija de 4h). Solo se aplica a la fecha que viene de la nube.
+// 29-dic-2026: la hoja del Historial de VT I está en hora de Los Ángeles, así que la fecha llega
+// adelantada +4h cuando allá es verano (2º domingo de marzo a 1er domingo de noviembre) y +5h el
+// resto del año. Antes se restaban siempre 4h y desde el 1-nov la hora salía 1h adelantada.
+function histDesfaseH(utcMs) {
+  const d = new Date(utcMs - 4 * 3600000), y = d.getUTCFullYear();
+  const domingo = function (mes, n) { const x = new Date(Date.UTC(y, mes, 1)); return Date.UTC(y, mes, 1 + (7 - x.getUTCDay()) % 7 + 7 * (n - 1), 2); };
+  return (d.getTime() >= domingo(2, 2) && d.getTime() < domingo(10, 1)) ? 4 : 5;
+}
 function histFechaAR(f) {
   if (!f) return f;
   const m = String(f).match(/^(\d{2})\/(\d{2})\/(\d{4})\s+(\d{2}):(\d{2})(?::(\d{2}))?$/);
   if (!m) return f; // formato inesperado: no tocar
   const d = new Date(Date.UTC(+m[3], +m[2] - 1, +m[1], +m[4], +m[5], +(m[6] || 0)));
-  d.setUTCHours(d.getUTCHours() - 4);
+  d.setUTCHours(d.getUTCHours() - histDesfaseH(d.getTime()));
   const p = n => String(n).padStart(2, '0');
   return `${p(d.getUTCDate())}/${p(d.getUTCMonth() + 1)}/${d.getUTCFullYear()} ${p(d.getUTCHours())}:${p(d.getUTCMinutes())}` + (m[6] ? `:${p(d.getUTCSeconds())}` : '');
 }
@@ -9198,7 +9201,7 @@ async function recuperarDesdeRegistro() {
       } else if (f.accion === 'administracion') {
         const m = reAdm.exec(det); if (!m) return;
         const p = /^(\d{2})\/(\d{2})\/(\d{4}) (\d{2}):(\d{2}):(\d{2})$/.exec(f.fecha || ''); if (!p) return;
-        const ts = new Date(+p[3], +p[2] - 1, +p[1], +p[4], +p[5], +p[6]); ts.setHours(ts.getHours() - 4); // hora del log viene +4h
+        const ts = new Date(+p[3], +p[2] - 1, +p[1], +p[4], +p[5], +p[6]); ts.setHours(ts.getHours() - histDesfaseH(Date.UTC(+p[3], +p[2] - 1, +p[1], +p[4], +p[5])));
         if (ts < lun) return; // solo la semana en curso
         const dn = norm(m[4]).slice(0, 3); if (!(dn in DIAS)) return;
         const mid = buscarMed(m[3], m[2]); if (!mid) return;
