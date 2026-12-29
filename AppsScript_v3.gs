@@ -384,7 +384,7 @@ function procesarIngresoWsp_(body, from) {
   var contenido = body.replace(/^INGRESO\s*:?/i, "").trim();
   var partes = contenido.split("|").map(function (s) { return s.trim(); });
   if (partes.length < 3) {
-    return "❌ Formato:\nINGRESO: residente | medicamento | cantidad\n\nEj: INGRESO: Irma Peduzzi | ATENOLOL | 50";
+    return "❌ Formato:\nINGRESO: residente | medicamento | cantidad\n\nEj: INGRESO: Juan Pérez | ATENOLOL | 50";
   }
   var residenteInput = partes[0];
   var medInput = partes[1];
@@ -459,7 +459,7 @@ function procesarIngresoWsp_(body, from) {
 
 function procesarConsultaWsp_(body) {
   var residenteInput = body.replace(/^CONSULTA\s*:?/i, "").trim();
-  if (!residenteInput) return "❌ Indicá el residente. Ej: CONSULTA: Fernanda";
+  if (!residenteInput) return "❌ Indicá el residente. Ej: CONSULTA: Juan";
 
   var pull = handlePull_({});
   var residentes = (pull.data && pull.data.residentes) || [];
@@ -542,6 +542,6 @@ function testInicializar() {
   inicializarHojas();
 }
 function testIngresoWsp() {
-  var resp = handleWhatsapp_({ Body: "INGRESO: Irma Peduzzi | ATENOLOL | 5", From: "whatsapp:+test" });
+  var resp = handleWhatsapp_({ Body: "INGRESO: Juan Pérez | ATENOLOL | 5", From: "whatsapp:+test" });
   Logger.log(resp.getContent());
 }
