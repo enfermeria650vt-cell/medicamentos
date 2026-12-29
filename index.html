@@ -1235,7 +1235,7 @@ const DATOS_INICIALES = [];
 // ============ STORAGE ============
 const STORAGE_KEY = 'med_geri_v1';
 const RECETAS_KEY = 'med_geri_recetas_v1';
-const APP_VERSION = 'v2026-12-29-2';
+const APP_VERSION = 'v2026-12-29-3';
 const SEM_KEY = 'med_geri_sem_v1';
 const HIST_KEY = 'med_geri_hist_v1';
 const CS_KEY = 'med_geri_cs_v1';
@@ -2455,7 +2455,7 @@ function pedirClaveSync() {
   const bg = document.createElement('div');
   bg.className = 'modal-bg';
   bg.innerHTML = '<div class="modal" style="max-width:440px"><h3>🔐 Este equipo perdió la clave</h3>' +
-    '<p style="font-size:14px;margin-bottom:12px"><b>Lo más fácil:</b> en un equipo que ande, el administrador toca ☰ → 📱 Pasar clave a otro equipo. Escaneá ese QR con la cámara de este celular.</p>' +
+    '<p style="font-size:14px;margin-bottom:12px"><b>Lo más fácil:</b> en un equipo que ande, el administrador toca ☰ → 📱 Pasar clave a otro equipo. Después tocá acá:</p><button class="btn" style="margin-bottom:16px" onclick="escanearClaveQR()">📷 Escanear QR</button>' +
     '<label>O pegá la clave acá</label><input type="password" id="clave-sync-txt" autocomplete="off" placeholder="32 letras y números" style="margin-bottom:14px">' +
     '<div class="btn-group"><button class="btn" id="clave-sync-ok">✅ Cargar</button><button class="btn secondary" id="clave-sync-no">Cancelar</button></div></div>';
   document.body.appendChild(bg);
@@ -2464,6 +2464,60 @@ function pedirClaveSync() {
     this.disabled = true;
     if (await cargarClaveSync(bg.querySelector('#clave-sync-txt').value)) bg.remove(); else this.disabled = false;
   };
+}
+
+// 29-dic-2026: escanear el QR desde la misma app (así la clave queda en el navegador correcto).
+function cargarLectorQR() {
+  if (window.jsQR) return Promise.resolve();
+  return new Promise(function (ok, mal) { const s = document.createElement('script'); s.src = 'jsqr.min.js'; s.onload = ok; s.onerror = function () { mal(new Error('no se pudo cargar el lector')); }; document.head.appendChild(s); });
+}
+async function escanearClaveQR() {
+  if (document.getElementById('escaner-qr')) return;
+  const bg = document.createElement('div');
+  bg.className = 'modal-bg'; bg.id = 'escaner-qr';
+  bg.innerHTML = '<div class="modal" style="max-width:440px;text-align:center"><h3>📷 Escanear el QR</h3>' +
+    '<p style="font-size:14px;margin-bottom:10px">En la compu: menú → 📱 Pasar clave a otro equipo. Apuntá la cámara a ese QR.</p>' +
+    '<video playsinline muted style="width:100%;border-radius:8px;background:#000;min-height:220px"></video>' +
+    '<p id="escaner-msg" style="font-size:14px;margin:10px 0">Abriendo la cámara…</p>' +
+    '<button class="btn secondary" id="escaner-no">Cancelar</button></div>';
+  document.body.appendChild(bg);
+  const v = bg.querySelector('video'), msg = bg.querySelector('#escaner-msg');
+  let stream = null, vivo = true;
+  const cerrar = function () { vivo = false; if (stream) stream.getTracks().forEach(function (t) { t.stop(); }); bg.remove(); };
+  bg.querySelector('#escaner-no').onclick = cerrar;
+  try {
+    await cargarLectorQR();
+    stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' }, audio: false });
+    if (!vivo) { stream.getTracks().forEach(function (t) { t.stop(); }); return; }
+    v.srcObject = stream; await v.play();
+  } catch (e) {
+    msg.textContent = (e && e.name === 'NotAllowedError') ? '❌ Falta permitir la cámara para esta página. Permitila y volvé a intentar.' : '❌ No se pudo abrir la cámara. Usá la cámara del celular o pegá la clave.';
+    return;
+  }
+  msg.textContent = 'Buscando el QR…';
+  const c = document.createElement('canvas'), x = c.getContext('2d', { willReadFrequently: true });
+  const mirar = async function () {
+    if (!vivo) return;
+    if (v.videoWidth) {
+      const k = Math.min(1, 800 / Math.max(v.videoWidth, v.videoHeight));
+      c.width = Math.round(v.videoWidth * k); c.height = Math.round(v.videoHeight * k);
+      x.drawImage(v, 0, 0, c.width, c.height);
+      const q = window.jsQR(x.getImageData(0, 0, c.width, c.height).data, c.width, c.height);
+      if (q && q.data) {
+        // El QR tiene que ser de ESTA residencia (VT I y VT II tienen claves distintas).
+        let mismo = false;
+        try { const u = new URL(q.data); mismo = u.origin === location.origin && u.pathname.replace(/index\.html$/, '') === location.pathname.replace(/index\.html$/, ''); } catch (e) {}
+        if (!mismo) { msg.textContent = '❌ Ese QR no es de esta residencia. Sacalo de la misma (VT I o VT II).'; }
+        else if (limpiarClaveSync(q.data)) {
+          cerrar();
+          if (await cargarClaveSync(q.data)) { const m = document.getElementById('clave-sync-txt'); if (m) m.closest('.modal-bg').remove(); }
+          return;
+        }
+      }
+    }
+    setTimeout(mirar, 200);
+  };
+  mirar();
 }
 function tocarBannerSync() {
   if (syncState.lastError && /autoriz/i.test(syncState.lastError)) pedirClaveSync(); else cloudPull(false);
@@ -4248,7 +4302,7 @@ function render() {
     document.getElementById('main').innerHTML = '<div class="card" style="text-align:center;padding:32px 20px;margin-top:70px">' +
       '<h2 style="color:#C0392B">🔐 Falta la clave en este equipo</h2>' +
       '<p style="font-size:16px;margin:14px 0">Por seguridad no se muestran residentes ni medicación.<br><b>No uses este equipo para dar medicación</b> hasta cargarla.</p>' +
-      '<button class="btn" onclick="pedirClaveSync()">🔐 Cargar la clave</button></div>';
+      '<button class="btn" onclick="escanearClaveQR()">📷 Escanear QR de la compu</button><br><br><button class="btn secondary" onclick="pedirClaveSync()">🔐 Pegar la clave</button></div>';
     return;
   }
 
