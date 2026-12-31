@@ -1235,7 +1235,7 @@ const DATOS_INICIALES = [];
 // ============ STORAGE ============
 const STORAGE_KEY = 'med_geri_v1';
 const RECETAS_KEY = 'med_geri_recetas_v1';
-const APP_VERSION = 'v2026-12-29-5';
+const APP_VERSION = 'v2026-12-31-1';
 const SEM_KEY = 'med_geri_sem_v1';
 const HIST_KEY = 'med_geri_hist_v1';
 const CS_KEY = 'med_geri_cs_v1';
@@ -4178,12 +4178,13 @@ function ingPendAprobar(id) {
     let quedaban = typeof m.stock === 'number' ? m.stock : 0;
     if (!m.fechaIngreso || fechaIng >= m.fechaIngreso) { quedaban = stockQuedaAl(m, fechaIng); m.fechaIngreso = fechaIng; }
     m.stock = pmNum(quedaban + cantidad);
+    const ajProx = pmSumarIngresoAjustado(m, cantidad, fechaIng);
     if (!state.semanal.ingresos) state.semanal.ingresos = [];
     state.semanal.ingresos.push({ fecha: new Date(fechaIng + 'T00:00:00').toLocaleDateString('es-AR') + ' ' + new Date().toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit' }), residente: residente, medicamento: m.med, cantidad: cantidad, recibido: it.by || '', obs: obs });
-    logCambio('ingreso', 'Ingreso por foto aprobado: +' + cantidad + ' ' + m.med + ' (' + residente + ') → stock ' + m.stock + ' (quedaban ' + quedaban + ')', { enviadoPor: it.by });
+    logCambio('ingreso', 'Ingreso por foto aprobado: +' + cantidad + ' ' + m.med + ' (' + residente + ') → stock ' + m.stock + ' (quedaban ' + quedaban + ')' + (ajProx ? ajProx.txt : ''), { enviadoPor: it.by });
     saveData();
-    cloudPushResidenteDelta(m.id, pasado ? { stock: m.stock, fechaIngreso: m.fechaIngreso, proxMes: null, proxCant: null, proxQueda: null } : { stock: m.stock, fechaIngreso: m.fechaIngreso });
-    toast('✅ Aprobado: +' + cantidad + ' ' + m.med + ' → stock ' + m.stock);
+    cloudPushResidenteDelta(m.id, pasado ? { stock: m.stock, fechaIngreso: m.fechaIngreso, proxMes: null, proxCant: null, proxQueda: null } : { stock: m.stock, fechaIngreso: m.fechaIngreso, ...(ajProx ? ajProx.campos : {}) });
+    toast('✅ Aprobado: +' + cantidad + ' ' + m.med + ' → stock ' + m.stock + (ajProx ? ajProx.txt : ''));
   }
   const dels = ingPendQuitar(id);
   ingPendGuardarLocal();
@@ -5428,6 +5429,7 @@ function registrarIngreso() {
     m.fechaIngreso = fechaIng;
   }
   m.stock = pmNum(quedaban + cantidad);
+  const ajProx = pmSumarIngresoAjustado(m, cantidad, fechaIng);
   // Log
   if (!state.semanal.ingresos) state.semanal.ingresos = [];
   const fechaDisplay = new Date(fechaIng + 'T00:00:00').toLocaleDateString('es-AR') + ' ' + new Date().toLocaleTimeString('es-AR', {hour:'2-digit',minute:'2-digit'});
@@ -5435,11 +5437,11 @@ function registrarIngreso() {
     fecha: fechaDisplay,
     residente, medicamento: m.med, cantidad, recibido, obs
   });
-  logCambio('ingreso', `Ingreso: +${cantidad} ${m.med} (${residente}) → stock ${m.stock} (quedaban ${quedaban})`, {recibido, obs});
+  logCambio('ingreso', `Ingreso: +${cantidad} ${m.med} (${residente}) → stock ${m.stock} (quedaban ${quedaban})${ajProx ? ajProx.txt : ''}`, {recibido, obs});
   saveData();
-  cloudPushResidenteDelta(m.id, pasado ? { stock: m.stock, fechaIngreso: m.fechaIngreso, proxMes: null, proxCant: null, proxQueda: null } : { stock: m.stock, fechaIngreso: m.fechaIngreso });
+  cloudPushResidenteDelta(m.id, pasado ? { stock: m.stock, fechaIngreso: m.fechaIngreso, proxMes: null, proxCant: null, proxQueda: null } : { stock: m.stock, fechaIngreso: m.fechaIngreso, ...(ajProx ? ajProx.campos : {}) });
   subirIngresosLog();
-  toast(`✅ Ingreso registrado: +${cantidad} ${m.med} → stock ${m.stock}`);
+  toast(`✅ Ingreso registrado: +${cantidad} ${m.med} → stock ${m.stock}${ajProx ? ajProx.txt : ''}`);
   document.getElementById('ing-cantidad').value = '';
   document.getElementById('ing-recibido').value = '';
   document.getElementById('ing-obs').value = '';
@@ -5929,7 +5931,8 @@ async function sincronizarWhatsapp() {
       }
       match.med.stock = (Number(match.med.stock) || 0) + Number(ing.cantidad);
       match.med.fechaIngreso = new Date(ing.fecha).toISOString().slice(0, 10);
-      cloudPushResidenteDelta(match.med.id, { stock: match.med.stock, fechaIngreso: match.med.fechaIngreso });
+      const ajProx = pmSumarIngresoAjustado(match.med, Number(ing.cantidad), match.med.fechaIngreso);
+      cloudPushResidenteDelta(match.med.id, { stock: match.med.stock, fechaIngreso: match.med.fechaIngreso, ...(ajProx ? ajProx.campos : {}) });
       aplicados++;
       detalle.push('✅ ' + match.residente + ' - ' + match.med.med + ': +' + ing.cantidad + ' (stock: ' + match.med.stock + ')');
       if (!state.semanal.ingresos) state.semanal.ingresos = [];
@@ -11925,6 +11928,14 @@ function pmPasarMedSiPendiente(m, residente) {
   m.stock = pmNum(queda + (m.proxCant || 0)); m.fechaIngreso = ym + '-01'; m.proxCant = null; m.proxMes = null; m.proxQueda = null;
   logCambio('stock', `Pasado a stock (${pmMesLabel(ym)}) al cargar un ingreso: ${m.med} (${residente}) — stock ${antes} → ${m.stock}`);
   return true;
+}
+// 31-dic-2026: si el stock del mes que viene ya estaba ajustado a mano, ese número quedaba fijo y el ingreso registrado
+// después no aparecía en el mes que viene (ni en el aviso a la familia, y se perdía al pasar a stock). Ahora se le suma.
+function pmSumarIngresoAjustado(m, cantidad, fechaIng) {
+  if (!m.proxMes || typeof m.proxQueda !== 'number' || !(cantidad > 0) || String(fechaIng).slice(0, 7) > m.proxMes) return null;
+  m.proxQueda = pmNum(m.proxQueda + cantidad);
+  const total = pmNum(m.proxQueda + pmCargado(m, m.proxMes));
+  return { campos: { proxQueda: m.proxQueda }, txt: ` · ${pmMesLabel(m.proxMes).toLowerCase()}: ${total}` };
 }
 // Aviso arriba de la tabla del mes actual si hay un mes que ya empezó y no se pasó a stock.
 function pmAvisoPendiente(admin) {
