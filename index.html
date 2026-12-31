@@ -1235,7 +1235,7 @@ const DATOS_INICIALES = [];
 // ============ STORAGE ============
 const STORAGE_KEY = 'med_geri_v1';
 const RECETAS_KEY = 'med_geri_recetas_v1';
-const APP_VERSION = 'v2026-12-31-1';
+const APP_VERSION = 'v2026-12-31-2';
 const SEM_KEY = 'med_geri_sem_v1';
 const HIST_KEY = 'med_geri_hist_v1';
 const CS_KEY = 'med_geri_cs_v1';
@@ -1486,7 +1486,20 @@ function hoyMidnight() {
 function diasDeStock(med) {
   const ce = consumoDiarioEfectivo(med); // consumo promedio por día calendario según el patrón de días
   if (typeof med.stock !== 'number' || ce === null || ce <= 0) return null;
-  return Math.floor(med.stock / ce);
+  // 31-dic-2026: si no se toma todos los días (lunes, L-M-V, día 8 del mes…) se cuenta día por día en el calendario
+  // hasta la primera toma que queda sin cubrir (antes era un promedio y la fecha de agotamiento se corría unos días).
+  if (med.dias && (med.dias.tipo === 'semanal' || med.dias.tipo === 'mensual')) {
+    if (med.stock < med.consumo - 1e-6) return 0;
+    let dt = med.fechaIngreso ? new Date(med.fechaIngreso + 'T00:00:00') : hoyMidnight();
+    if (isNaN(dt.getTime())) dt = hoyMidnight();
+    let q = med.stock;
+    for (let i = 0; i < 3700; i++) {
+      const toca = med.dias.tipo === 'semanal' ? med.dias.dias.includes((dt.getDay() + 6) % 7) : med.dias.diasMes.includes(dt.getDate());
+      if (toca) { if (q < med.consumo - 1e-6) return i; q -= med.consumo; }
+      dt.setDate(dt.getDate() + 1);
+    }
+  }
+  return Math.floor(med.stock / ce + 1e-9);
 }
 // Fecha (Date) en que se agota: fecha de ingreso + duración del stock (o desde hoy si no hay ingreso).
 function fechaAgotamientoDate(med) {
@@ -5372,15 +5385,18 @@ function actualizarStock(residente, medId, val) {
   logCambio('stock', `Stock editado: ${m.med} (${residente}) — ${stockAnterior} → ${m.stock}`);
   saveData();
   cloudPushResidenteDelta(m.id, { stock: m.stock });
-  toast(`Stock actualizado: ${m.med}`);
+  toast(`Stock actualizado: ${m.med}` + (m.proxMes && typeof m.proxQueda === 'number' ? ` · OJO: ${pmMesLabel(m.proxMes).toLowerCase()} sigue en ${pmNum(m.proxQueda + pmCargado(m, m.proxMes))} (lo ajustaste a mano)` : ''));
   render();
 }
 function actualizarConsumo(residente, medId, val) {
   if (bloquearSiNoAdmin('editar el consumo')) { render(); return; }
   const r = state.residentes.find(x => x.nombre === residente);
   const m = r.meds.find(x => x.id === medId);
+  const consumoAnterior = m.consumo;
   m.consumo = val === '' ? null : parseFloat(val);
+  logCambio('medicacion', `Consumo editado: ${m.med} (${residente}) — ${consumoAnterior ?? 'vacío'} → ${m.consumo ?? 'vacío'} por día`);
   saveData();
+  cloudPushResidenteDelta(m.id, { consumo: m.consumo });
   toast(`Consumo actualizado: ${m.med}`);
   render();
 }
@@ -11737,7 +11753,7 @@ function pmSobrante(m, ym) {
 }
 function pmFila(m, ym) {
   const nec = pmNecesidad(m, ym), lleg = pmCargado(m, ym), sobra = pmSobrante(m, ym);
-  const falta = nec === null ? null : pmNum(Math.max(0, nec - sobra - lleg));
+  const falta = nec === null ? null : Math.max(0, Math.ceil(nec - sobra - lleg - 0.01)); // unidades enteras: a la familia no se le pide 13,77 comprimidos
   return { m: m, nec: nec, lleg: lleg, sobra: sobra, falta: falta, manual: pmQuedaManual(m, ym) !== null };
 }
 function pmResumenResidente(r, ym) {
@@ -11800,6 +11816,7 @@ function viewProxMes() {
       </div>
       ${admin ? '' : '<p style="color:#6c7a8a;font-size:12px;margin:0 0 8px">Solo el administrador carga cantidades.</p>'}
       ${tabla}
+      ${pmSinConsumoHtml(r)}
       <p style="color:#6c7a8a;font-size:12px;margin:8px 0 0">"Necesita" = consumo por día × días que corresponde tomarlo en ${escapeHtml(pmMesLabel(ym).toLowerCase())}. "Queda de este mes" = lo que el stock actual todavía va a tener el 01/${String(p[1]).padStart(2, '0')} (misma cuenta que Stock y consumo). Falta = Necesita − Queda − Ya llegó.</p>
     </div>` : ''}
     ${admin ? `<div class="card">
@@ -12053,6 +12070,14 @@ function pmFilasMes(r, ym) {
     return f;
   }).sort((a, b) => (PM_ESTADOS[a.tipo].r - PM_ESTADOS[b.tipo].r) || (a.agotT - b.agotT) || String(a.m.med).localeCompare(String(b.m.med), 'es'));
 }
+// 31-dic-2026: medicación fija (no S.O.S.) sin consumo cargado → no se puede calcular y NO sale en el aviso a la familia. Se lista en pantalla.
+function pmSinConsumo(r) {
+  return (r.meds || []).filter(m => !(m.consumo > 0) && !saludEsSOS(m) && (String((state.semanal || {})[m.id + '_horario'] || '').trim() || (m.dias && m.dias.tipo && m.dias.tipo !== 'diario')));
+}
+function pmSinConsumoHtml(r) {
+  const l = pmSinConsumo(r);
+  return l.length ? `<p style="background:#FFF4E5;border-left:4px solid #E58E26;padding:8px 10px;font-size:12px;margin:8px 0 0"><b>No salen en el aviso (no tienen consumo cargado):</b> ${l.map(m => escapeHtml(m.med)).join(' · ')}. Si alguno lo trae la familia, avisalo aparte o cargale el consumo por día.</p>` : '';
+}
 function pmTablaResidente(r, admin) {
   const ym = pmYM(), p = ym.split('-').map(Number);
   const ddmm = '01/' + String(p[1]).padStart(2, '0') + '/' + p[0];
@@ -12097,6 +12122,7 @@ function pmTablaResidente(r, admin) {
         </tr>`;
       }).join('') : `<tr><td colspan="${admin ? 8 : 7}" style="text-align:center;color:#6c7a8a;padding:24px">No hay medicamentos cargados.</td></tr>`}</tbody>
     </table>
+    ${pmSinConsumoHtml(r)}
     <p style="color:#6c7a8a;font-size:12px;margin:8px 0 0">Stock ${escapeHtml(_PM_MESES[p[1] - 1].toLowerCase())} = lo que va a quedar del stock actual el ${ddmm} + lo que ya llegó para ${escapeHtml(_PM_MESES[p[1] - 1].toLowerCase())}. Si no coincide con lo real (por ejemplo, se dieron dosis S.O.S.), escribí el número correcto en el casillero; si lo borrás vuelve a la cuenta automática. "Falta" es lo que hay que pedir para cubrir el mes entero.</p>`;
 }
 function viewIngresosMes() {
